@@ -236,26 +236,10 @@ window.DJLibrary = {
   // и в файл-манифест не нужно лезть руками (код для manifest.js — запасной путь).
 
   _bindImport() {
-    const modal = document.getElementById('import-modal');
     const input = document.getElementById('import-input');
 
-    // Страховка: окно всегда стартует закрытым, даже если что-то пошло не так.
-    modal.classList.add('hidden');
-
-    document.getElementById('btn-import').addEventListener('click', () => {
-      modal.classList.remove('hidden');
-      document.getElementById('import-result').classList.add('hidden');
-    });
-    document.getElementById('btn-import-close').addEventListener('click', () => modal.classList.add('hidden'));
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) modal.classList.add('hidden');
-    });
-    // Esc тоже закрывает окно.
-    document.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape') modal.classList.add('hidden');
-    });
-
-    document.getElementById('btn-import-pick').addEventListener('click', () => input.click());
+    // Кнопка «Добавить» сразу открывает проводник — без промежуточного окна.
+    document.getElementById('btn-import').addEventListener('click', () => input.click());
 
     // Файлы сохраняются в браузере (IndexedDB): после перезагрузки они
     // останутся в библиотеке — ничего вставлять в код не нужно.
@@ -274,8 +258,6 @@ window.DJLibrary = {
         this._saveUploadedFiles(Array.from(e.dataTransfer.files));
       }
     });
-
-    document.getElementById('btn-import-copy').addEventListener('click', () => this._copyImportCode());
   },
 
   // Сохраняет файлы в IndexedDB и добавляет в библиотеку.
