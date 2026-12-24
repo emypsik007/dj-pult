@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ДИДЖЕЙ-ПУЛЬТ</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2322d3ee' d='M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=19">
+</head>
+<body>
+  <header class="header">
+    <div class="header__brand">
+      <svg class="svg-icon header__logo"><use href="#i-logo"></use></svg>
+      <h1 class="header__title">ДИДЖЕЙ-ПУЛЬТ</h1>
+    </div>
+    <div class="header__status" id="deck-status">Готов к запуску</div>
+  </header>
+
+  <main class="console">
+
+    <section class="rig">
+      <!-- Дека A -->
+      <div class="deck deck--a" id="deck-a">
+        <div class="deck__head">
+          <span class="deck__badge">A</span>
+          <label class="deck__mixpoint">Раскачка
+            <input type="number" id="deck-a-pump" min="1" max="20" value="4"> с
+          </label>
+        </div>
+        <div class="deck__track" id="deck-a-track">—</div>
+        <div class="deck__meta" id="deck-a-meta"></div>
+        <div class="deck__timebar" title="Зажмите и тяните: трек встанет на паузу, отпустите — продолжит">
+          <div class="deck__timebar-fill" id="deck-a-bar"></div>
+        </div>
+        <div class="deck__foot">
+          <span class="deck__time" id="deck-a-time">0:00 / 0:00</span>
+          <span class="deck__volume">
+            <svg class="svg-icon deck__volume-icon"><use href="#i-volume"></use></svg>
+            <input type="range" id="deck-a-volume" min="0" max="100" value="90">
+          </span>
+        </div>
+      </div>
+
+      <!-- Центральный блок -->
+      <div class="mixer">
+        <h2 class="mixer__title">СВЕДЕНИЕ</h2>
+        <label class="mixer__field">
+          <span>Наложение</span>
+          <span class="mixer__input"><input type="number" id="mix-overlay" min="2" max="30" value="8"> с</span>
+        </label>
+        <label class="mixer__field">
+          <span>Раскачка A</span>
+          <span class="mixer__input"><input type="number" id="pump-duration" min="1" max="20" value="4"> с</span>
+        </label>
+        <button class="mixer__drop" id="btn-mix-now"><svg class="svg-icon"><use href="#i-next"></use></svg>Свести сейчас</button>
+        <div class="mixer__hint">Дека B вступит с припева или с указанной секунды.</div>
+      </div>
+
+      <!-- Дека B -->
+      <div class="deck deck--b" id="deck-b">
+        <div class="deck__head">
+          <span class="deck__badge">B</span>
+          <label class="deck__mixpoint">Старт с
+            <input type="number" id="deck-b-start" min="0" max="3600" placeholder="авто" value=""> с
+          </label>
+        </div>
+        <div class="deck__track" id="deck-b-track">ждёт трек</div>
+        <div class="deck__meta" id="deck-b-meta"></div>
+        <div class="deck__timebar" title="Зажмите и тяните: трек встанет на паузу, отпустите — продолжит">
+          <div class="deck__timebar-fill" id="deck-b-bar"></div>
+        </div>
+        <div class="deck__foot">
+          <span class="deck__time" id="deck-b-time">0:00 / 0:00</span>
+          <span class="deck__volume">
+            <svg class="svg-icon deck__volume-icon"><use href="#i-volume"></use></svg>
+            <input type="range" id="deck-b-volume" min="0" max="100" value="90">
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <section class="transport">
+      <button class="btn btn--primary" id="btn-play"><svg class="svg-icon"><use href="#i-play"></use></svg>Играть</button>
+      <button class="btn" id="btn-next"><svg class="svg-icon"><use href="#i-next"></use></svg>Следующий <kbd>N</kbd></button>
+      <button class="btn btn--ghost" id="btn-clear-queue"><svg class="svg-icon"><use href="#i-trash"></use></svg>Очистить очередь</button>
+      <button class="btn btn--ghost" id="btn-fullscreen"><svg class="svg-icon"><use href="#i-fullscreen"></use></svg>Во весь экран <kbd>F</kbd></button>
+    </section>
+
+    <section class="bottom">
+      <div class="panel panel--library">
+        <h2 class="panel__title">Библиотека <span class="badge" id="library-count">0</span></h2>
+        <div class="library-filters">
+          <svg class="svg-icon library-filters__icon"><use href="#i-search"></use></svg>
+          <input type="search" id="search" placeholder="Поиск по названию или исполнителю">
+          <select id="genre-filter">
+            <option value="">Все жанры</option>
+          </select>
+          <button class="btn" id="btn-import"><svg class="svg-icon"><use href="#i-import"></use></svg>Добавить</button>
+        </div>
+        <div class="library" id="library-list"></div>
+        <p class="hint hidden" id="library-empty">
+          В библиотеке пока пусто. Нажмите «Добавить» и выберите файлы из папки music.
+        </p>
+      </div>
+
+      <div class="panel panel--queue">
+        <h2 class="panel__title">Очередь <span class="badge" id="queue-count">0</span></h2>
+        <ol class="queue" id="queue-list"></ol>
+        <p class="hint" id="queue-empty">В очереди пока пусто. Добавьте треки из библиотеки — они вступят по порядку.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <span><b>Space</b> — пауза · <b>N</b> — следующий трек · <b>F</b> — во весь экран</span>
+  </footer>
+
+  <audio id="audio-a" preload="auto"></audio>
+  <audio id="audio-b" preload="auto"></audio>
+
+  <div class="import-modal hidden" id="import-modal">
+    <div class="import-modal__box">
+      <h3 class="import-modal__title">Добавление треков</h3>
+      <p class="import-modal__text">
+        Выберите файлы из папки music — они появятся в библиотеке. Чтобы треки
+        сохранялись между запусками, скопируйте код ниже в файл music/manifest.js.
+      </p>
+      <input type="file" id="import-input" multiple accept="audio/*,.mp3,.ogg,.wav,.m4a" class="visually-hidden">
+      <div class="import-modal__actions">
+        <button class="btn btn--primary" id="btn-import-pick"><svg class="svg-icon"><use href="#i-import"></use></svg>Выбрать файлы</button>
+        <button class="btn btn--ghost" id="btn-import-close">Закрыть</button>
+      </div>
+      <div class="import-result hidden" id="import-result">
+        <p class="import-result__text" id="import-result-text"></p>
+        <button class="btn" id="btn-import-copy"><svg class="svg-icon"><use href="#i-copy"></use></svg>Скопировать код для manifest.js</button>
+        <pre class="import-result__code" id="import-code"></pre>
+      </div>
+    </div>
+  </div>
+
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24">
+      <path d="M8 5v14l11-7z"/>
+    </symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24">
+      <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+    </symbol>
+    <symbol id="i-next" viewBox="0 0 24 24">
+      <path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z"/>
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+      <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+    </symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 24 24">
+      <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
+    </symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24">
+      <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a6.98 6.98 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/>
+    </symbol>
+    <symbol id="i-import" viewBox="0 0 24 24">
+      <path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-5H3v5a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-5h-2zm-7-1l5-5h-3V2h-4v5H7l5 5z"/>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24">
+      <path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0 2-2zm0 16H8V7h11v14z"/>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 24 24">
+      <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+    </symbol>
+  </svg>
+
+  <script src="js/gate.js?v=19"></script>
+  <script src="music/manifest.js?v=19"></script>
+  <script src="js/storage.js?v=19"></script>
+  <script src="js/uploads.js?v=19"></script>
+  <script src="js/library.js?v=19"></script>
+  <script src="js/player.js?v=19"></script>
+  <script src="js/app.js?v=19"></script>
+</body>
+</html>
