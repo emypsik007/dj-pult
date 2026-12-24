@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ДИДЖЕЙ-ПУЛЬТ</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2322d3ee' d='M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=19">
+  <link rel="stylesheet" href="css/style.css?v=20">
 </head>
 <body>
   <header class="header">
@@ -99,7 +99,8 @@
         </div>
         <div class="library" id="library-list"></div>
         <p class="hint hidden" id="library-empty">
-          В библиотеке пока пусто. Нажмите «Добавить» и выберите файлы из папки music.
+          В библиотеке пока пусто. Нажмите «Добавить» или перетащите mp3-файлы
+          в окно сайта — треки сохранятся в браузере.
         </p>
       </div>
 
@@ -119,25 +120,8 @@
   <audio id="audio-a" preload="auto"></audio>
   <audio id="audio-b" preload="auto"></audio>
 
-  <div class="import-modal hidden" id="import-modal">
-    <div class="import-modal__box">
-      <h3 class="import-modal__title">Добавление треков</h3>
-      <p class="import-modal__text">
-        Выберите файлы из папки music — они появятся в библиотеке. Чтобы треки
-        сохранялись между запусками, скопируйте код ниже в файл music/manifest.js.
-      </p>
-      <input type="file" id="import-input" multiple accept="audio/*,.mp3,.ogg,.wav,.m4a" class="visually-hidden">
-      <div class="import-modal__actions">
-        <button class="btn btn--primary" id="btn-import-pick"><svg class="svg-icon"><use href="#i-import"></use></svg>Выбрать файлы</button>
-        <button class="btn btn--ghost" id="btn-import-close">Закрыть</button>
-      </div>
-      <div class="import-result hidden" id="import-result">
-        <p class="import-result__text" id="import-result-text"></p>
-        <button class="btn" id="btn-import-copy"><svg class="svg-icon"><use href="#i-copy"></use></svg>Скопировать код для manifest.js</button>
-        <pre class="import-result__code" id="import-code"></pre>
-      </div>
-    </div>
-  </div>
+  <!-- Скрытый input для кнопки «Добавить» и перетаскивания файлов -->
+  <input type="file" id="import-input" multiple accept="audio/*,.mp3,.ogg,.wav,.m4a" class="visually-hidden">
 
   <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-logo" viewBox="0 0 24 24">
@@ -181,12 +165,12 @@
     </symbol>
   </svg>
 
-  <script src="js/gate.js?v=19"></script>
-  <script src="music/manifest.js?v=19"></script>
-  <script src="js/storage.js?v=19"></script>
-  <script src="js/uploads.js?v=19"></script>
-  <script src="js/library.js?v=19"></script>
-  <script src="js/player.js?v=19"></script>
-  <script src="js/app.js?v=19"></script>
+  <script src="js/gate.js?v=20"></script>
+  <script src="music/manifest.js?v=20"></script>
+  <script src="js/storage.js?v=20"></script>
+  <script src="js/uploads.js?v=20"></script>
+  <script src="js/library.js?v=20"></script>
+  <script src="js/player.js?v=20"></script>
+  <script src="js/app.js?v=20"></script>
 </body>
 </html>
