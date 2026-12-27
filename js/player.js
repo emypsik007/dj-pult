@@ -49,9 +49,10 @@ const decks = {
 
 let active = 'A';       // какая дека сейчас основная
 let isPlaying = false;
-let mixing = false;     // идёт ли сведение прямо сейчас
-let pumping = false;    // идёт ли раскачка деки A
+let mixing = false;     // идёт ли наложение прямо сейчас
+let pumping = false;    // идёт ли раскачка перед переходом
 let queue = [];         // очередь из { file, title, artist, genre, bpm, chorusStart }
+const mixTimers = [];   // таймеры раскачки: пауза отменяет их все
 
 let settings = {
   volumeA: 90,
@@ -352,7 +353,10 @@ function loadDeck(deckId, track) {
 function bindAudioEvents() {
   for (const id of ['A', 'B']) {
     decks[id].audio.addEventListener('ended', () => {
-      if (id !== active || mixing || !isPlaying) return;
+      // Во время раскачки или наложения «ended» уходящего трека игнорируем:
+      // сведение управляет деками само, автоподхват его сломает.
+      if (mixing || pumping) return;
+      if (id !== active || !isPlaying) return;
       // Дека отыграла: автоподхват и продолжаем вечер без паузы.
       // Новый трек играет С НАЧАЛА (это обычная смена песни, не сведение).
       if (autoRefillDecks()) {
@@ -508,18 +512,36 @@ function deckChain(deckId) {
   return deck;
 }
 
-// Bass swap: в наложении уходящая дека отдаёт бас новой. У уходящей низ
-// плавно срезается (highpass до 180 Гц) — наложение звучит чисто, без
-// каши двух басов. Новая дека несёт полный спектр.
-function bassSwap(fromId, durationMs) {
-  const deck = deckChain(fromId);
+// Bass swap: координированный переезд баса от уходящей деки к новой.
+// Первую половину наложения низ держит уходящая (у новой фильтрован верх),
+// к концу бас «переезжает»: у A низ плавно срезается, у B — открывается.
+function bassSwap(fromId, toId, durationMs) {
+  const from = deckChain(fromId);
+  const to = deckChain(toId);
   const ctx = ensureCtx();
   const now = ctx.currentTime;
   const d = durationMs / 1000;
-  deck.hpfNode.frequency.cancelScheduledValues(now);
-  deck.hpfNode.frequency.setValueAtTime(20, now);
-  deck.hpfNode.frequency.exponentialRampToValueAtTime(180, now + d * 0.5);
-  deck.hpfNode.frequency.setValueAtTime(180, now + d);
+
+  // Уходящая: низ уходит в первую половину.
+  from.hpfNode.frequency.cancelScheduledValues(now);
+  from.hpfNode.frequency.setValueAtTime(20, now);
+  from.hpfNode.frequency.exponentialRampToValueAtTime(180, now + d * 0.5);
+  from.hpfNode.frequency.setValueAtTime(180, now + d);
+
+  // Новая: сначала только верх (низ от A), бас открывается во второй половине.
+  to.filterNode.frequency.cancelScheduledValues(now);
+  to.filterNode.frequency.setValueAtTime(700, now);      // старт: верх и середина
+  to.filterNode.frequency.setValueAtTime(700, now + d * 0.45); // держим
+  to.filterNode.frequency.exponentialRampToValueAtTime(22050, now + d * 0.75); // бас въехал
+}
+
+// Восстановление низа новой деки после наложения (на случай отмены).
+function restoreIncomingBass(deckId) {
+  const deck = deckChain(deckId);
+  const ctx = ensureCtx();
+  const now = ctx.currentTime;
+  deck.filterNode.frequency.cancelScheduledValues(now);
+  deck.filterNode.frequency.setValueAtTime(22050, now);
 }
 
 // ---------- Эффекты сведения ----------
@@ -595,19 +617,20 @@ function pumpWobble(deckId, durationMs) {
   }
 }
 
-// 4. Финал раскачки — чистый «засос»: скорость нарастает до 1.8x,
-// звук втягивается в переход. Без торможения — переход на подъёме.
+// 4. Финал раскачки — мягкое усиление «давления» (громкость чуть растёт),
+// без изменения скорости: переход звучит как наращивание энергии, а не
+// «убегание» трека.
 function pumpFinale(deckId, durationMs) {
-  const audio = decks[deckId].audio;
-  const startedAt = performance.now();
-  const step = () => {
-    const t = Math.min(1, (performance.now() - startedAt) / durationMs);
-    const eased = t * t; // разгон с ускорением к концу
-    audio.playbackRate = 1 + eased * 0.8; // 1 → 1.8x
-    if (t < 1) requestAnimationFrame(step);
-    else audio.playbackRate = 1;
-  };
-  requestAnimationFrame(step);
+  const deck = deckChain(deckId);
+  const ctx = ensureCtx();
+  const now = ctx.currentTime;
+  const g = deck.dryNode.gain;
+  g.cancelScheduledValues(now);
+  g.setValueAtTime(g.value || 1, now);
+  // Плавный подъём громкости на 15% к моменту перехода.
+  g.linearRampToValueAtTime(1.15, now + durationMs / 1000);
+  // Возвращаем к 1 при старте наложения — startMix нормализует.
+  g.setValueAtTime(1, now + durationMs / 1000 + 0.05);
 }
 
 // 6. Эхо-хвост: громкие затухающие повторы уходящего трека.
@@ -690,7 +713,7 @@ function updatePlayButton() {
 }
 
 function skipToNext() {
-  if (mixing) return;
+  if (mixing || pumping) return;
   const current = decks[active];
   if (!current.track) return;
 
@@ -893,11 +916,13 @@ function finishChorusAnalysis(track, audioBuf, cache, cacheKey) {
   console.log(`Автоприпев «${track.title}»: ~${fmt(track.autoChorus)}`);
 }
 
-// «Свести сейчас»: шок-последовательность из эффектов.
-// 1) Раскачка pumpA секунд (бас + стерео-качели + покачивание громкости),
-//    в конце — тормозилка и «засос».
-// 2) Переход: B вступает с припева/заданной секунды со своим качком,
-//    A уходит с наложением и обрывается эхо-хвостом.
+// «Свести сейчас»: раскачка деки A (pumpA секунд), затем переход.
+// 1) Раскачка: бас по долям BPM + стерео-качели + гейт-ритм, в финале —
+//    мягкое нарастание давления (скорость не трогаем).
+// 2) Переход: B вступает мягко (2 с, верх над басом A), наложение, обрыв
+//    уходящей с эхо-хвостом.
+// Все таймеры раскачки складываются в mixTimers: пауза посреди раскачки
+// отменяет их (раньше startMix «оживал» после паузы и рушил состояние).
 function mixNow() {
   if (mixing || pumping) return;
   if (!isPlaying || !decks[active].track) {
@@ -919,26 +944,29 @@ function mixNow() {
   const pumpMs = Math.max(1, settings.pumpA || 4) * 1000;
   pumping = true;
   els.status.textContent = `Раскачка: ${Math.round(pumpMs / 1000)} с…`;
+  // Кнопка «Свести сейчас» гаснет на время раскачки — двойной запуск
+  // невозможен и видно, что процесс идёт.
+  els.mixNow.disabled = true;
 
   // Основная фаза: бас по долям BPM, стерео-качели, гейт-ритм — одновременно.
   pumpBass(from, pumpMs);
   pumpPan(from, pumpMs);
   pumpWobble(from, pumpMs);
 
-  // Финальная фаза (последние 1.2 с раскачки): тормозилка + засос
-  // одной анимацией — без конфликтов в playbackRate.
+  // Финальная фаза: мягкое нарастание давления (без изменения скорости).
   const finaleMs = Math.min(1200, pumpMs * 0.3);
-  setTimeout(() => {
+  mixTimers.push(setTimeout(() => {
     if (!isPlaying || !pumping) return;
     pumpFinale(from, finaleMs);
-  }, pumpMs - finaleMs);
+  }, pumpMs - finaleMs));
 
-  setTimeout(() => {
+  mixTimers.push(setTimeout(() => {
     pumping = false;
+    els.mixNow.disabled = false;
     if (!isPlaying) { restoreDeckSound(from); return; }
     decks[from].audio.playbackRate = 1;
     startMix(from, to);
-  }, pumpMs);
+  }, pumpMs));
 }
 
 // Собственно переход: СНАЧАЛА ждём готовности B и врубаем её, ПОТОМ
@@ -957,11 +985,12 @@ function startMix(from, to) {
   // Дека A уходит весь период наложения, в конце — обрыв с эхом.
   const durationMs = Math.max(2, settings.mixOverlay) * 1000;
 
-  // Bass swap: низ уходит от A к B — наложение без каши басов.
-  bassSwap(from, durationMs);
+  // Координированный переезд баса: сначала верх B над басом A, затем обмен.
+  bassSwap(from, to, durationMs);
 
   const beginOverlay = () => {
-    // B готова: врубаем с припева/заданной секунды.
+    // B готова: врубаем с припева/заданной секунды — МЯГКО: громкость
+    // нарастает 2 с (а не 1.2), низ B ещё закрыт (держит bassSwap).
     const entry = entryFor(to);
     if (entry) toAudio.currentTime = entry;
     toAudio.volume = 0;
@@ -969,7 +998,8 @@ function startMix(from, to) {
     if (playPromise && playPromise.catch) {
       playPromise.catch(() => els.status.textContent = 'Браузер не дал запустить деку B — нажмите Играть');
     }
-    softStart(to, 1200);
+    softStart(to, 2000);
+    pumpEntryB(to);
 
     // Только теперь запускаем наложение: A уходит вместе со вступлением B.
     const fromStart = fromAudio.volume;
@@ -1043,6 +1073,10 @@ function finishMix(from, to) {
   fromAudio.currentTime = 0;
   fromAudio.volume = deckBaseVolume(from);
   restoreDeckSound(from);
+  // Входящей деке возвращаем полный спектр (bassSwap держал низ закрытым
+  // во время наложения — теперь она главная, бас должен звучать целиком).
+  restoreIncomingBass(to);
+  restoreDeckSound(to);
   fromDeck.track = null;
   fromDeck.trackEl.textContent = 'ждёт трек';
   fromDeck.metaEl.textContent = '';
@@ -1071,6 +1105,10 @@ function cancelMix() {
   const fromAudio = decks[from].audio;
   const toAudio = decks[to].audio;
   mixing = false;
+  pumping = false;
+  els.mixNow.disabled = false;
+  // Отменяем ВСЕ таймеры раскачки: иначе startMix «оживал» бы после паузы.
+  while (mixTimers.length) clearTimeout(mixTimers.pop());
   cancelAnimationFrame(mixRafId);
   fromAudio.pause();
   toAudio.pause();
@@ -1078,6 +1116,7 @@ function cancelMix() {
   fromAudio.volume = deckBaseVolume(from);
   toAudio.volume = 0;
   restoreDeckSound(from);
+  restoreIncomingBass(to);
   restoreDeckSound(to);
   decks[to].panel.classList.remove('deck--fading');
   els.status.textContent = 'Сведение прервано';
@@ -1103,11 +1142,12 @@ function tick() {
     updateDeckBar(id, deck.audio.currentTime || 0, deck.audio.duration || 0);
   }
 
-  // Страховка вечера: активная дека отыграла, мы не в сведении, «Играть»
-  // активно — подхватываем очередь. Раз в тик (500 мс), так что не рано.
-  // Пауза пользователя отличается от «конца»: при ручной паузе currentTime
-  // обычно далеко от duration, поэтому смотрим только на позицию.
-  if (!isPlaying || mixing) return;
+  // Страховка вечера: активная дека отыграла, мы не в сведении/раскачке,
+  // «Играть» активно — подхватываем очередь. Раз в тик (500 мс).
+  // ВАЖНО: во время раскачки/наложения (pumping/mixing) автоподхват запрещён —
+  // иначе конец уходящего трека посреди перехода ломает сведение
+  // («иногда переход происходит в конце трека» — был именно этот баг).
+  if (!isPlaying || mixing || pumping) return;
   const deck = decks[active];
   if (!deck.track || !deck.audio.duration) return;
   const atEnd = deck.audio.currentTime >= deck.audio.duration - 0.3;
