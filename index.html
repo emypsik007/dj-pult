@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ДИДЖЕЙ-ПУЛЬТ</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2322d3ee' d='M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=21">
+  <link rel="stylesheet" href="css/style.css?v=22">
 </head>
 <body>
   <header class="header">
@@ -32,6 +32,7 @@
         <div class="deck__timebar" title="Зажмите и тяните: трек встанет на паузу, отпустите — продолжит">
           <div class="deck__timebar-fill" id="deck-a-bar"></div>
         </div>
+        <div class="deck__vu" id="deck-a-vu" title="Уровень громкости"></div>
         <div class="deck__foot">
           <span class="deck__time" id="deck-a-time">0:00 / 0:00</span>
           <span class="deck__volume">
@@ -53,7 +54,15 @@
           <span class="mixer__input"><input type="number" id="pump-duration" min="1" max="20" value="4"> с</span>
         </label>
         <button class="mixer__drop" id="btn-mix-now"><svg class="svg-icon"><use href="#i-next"></use></svg>Свести сейчас</button>
+        <div class="mixer__cross">
+          <span class="dot" id="cross-a"></span>
+          <span>A</span>
+          <svg class="svg-icon"><use href="#i-next"></use></svg>
+          <span>B</span>
+          <span class="dot" id="cross-b"></span>
+        </div>
         <div class="mixer__hint">Дека B вступит с припева или с указанной секунды.</div>
+        <div class="mixer__hint" id="party-clock">00:00</div>
       </div>
 
       <!-- Дека B -->
@@ -69,6 +78,7 @@
         <div class="deck__timebar" title="Зажмите и тяните: трек встанет на паузу, отпустите — продолжит">
           <div class="deck__timebar-fill" id="deck-b-bar"></div>
         </div>
+        <div class="deck__vu" id="deck-b-vu" title="Уровень громкости"></div>
         <div class="deck__foot">
           <span class="deck__time" id="deck-b-time">0:00 / 0:00</span>
           <span class="deck__volume">
@@ -165,12 +175,12 @@
     </symbol>
   </svg>
 
-  <script src="js/gate.js?v=21"></script>
-  <script src="music/manifest.js?v=21"></script>
-  <script src="js/storage.js?v=21"></script>
-  <script src="js/uploads.js?v=21"></script>
-  <script src="js/library.js?v=21"></script>
-  <script src="js/player.js?v=21"></script>
-  <script src="js/app.js?v=21"></script>
+  <script src="js/gate.js?v=22"></script>
+  <script src="music/manifest.js?v=22"></script>
+  <script src="js/storage.js?v=22"></script>
+  <script src="js/uploads.js?v=22"></script>
+  <script src="js/library.js?v=22"></script>
+  <script src="js/player.js?v=22"></script>
+  <script src="js/app.js?v=22"></script>
 </body>
 </html>

@@ -22,8 +22,12 @@ const els = {
   volumeB: document.getElementById('deck-b-volume'),
   mixOverlay: document.getElementById('mix-overlay'),
   pumpA: document.getElementById('deck-a-pump'),
-  pumpDuration: document.getElementById('pump-duration'),
   startB: document.getElementById('deck-b-start'),
+  vuA: document.getElementById('deck-a-vu'),
+  vuB: document.getElementById('deck-b-vu'),
+  crossA: document.getElementById('cross-a'),
+  crossB: document.getElementById('cross-b'),
+  partyClock: document.getElementById('party-clock'),
 };
 
 const decks = {
@@ -34,6 +38,7 @@ const decks = {
     metaEl: document.getElementById('deck-a-meta'),
     barEl: document.getElementById('deck-a-bar'),
     timeEl: document.getElementById('deck-a-time'),
+    vuEl: document.getElementById('deck-a-vu'),
     track: null,
   },
   B: {
@@ -43,9 +48,37 @@ const decks = {
     metaEl: document.getElementById('deck-b-meta'),
     barEl: document.getElementById('deck-b-bar'),
     timeEl: document.getElementById('deck-b-time'),
+    vuEl: document.getElementById('deck-b-vu'),
     track: null,
   },
 };
+
+// VU-метры: 12 полосок на деку, уровень обновляется в tick.
+const VU_BARS = 12;
+
+function buildVuMeters() {
+  for (const id of ['A', 'B']) {
+    const vu = decks[id].vuEl;
+    if (!vu || vu.children.length > 0) continue;
+    for (let i = 0; i < VU_BARS; i++) {
+      const bar = document.createElement('span');
+      // Последние 3 полоски — «красная зона».
+      if (i >= VU_BARS - 3) bar.classList.add('hot');
+      vu.appendChild(bar);
+    }
+  }
+}
+
+// Часы вечеринки: время с момента включения «Играть».
+let partyStart = null;
+
+function fmtParty(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  return (h > 0 ? String(h).padStart(2, '0') + ':' : '') +
+    String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
 
 let active = 'A';       // какая дека сейчас основная
 let isPlaying = false;
@@ -114,7 +147,8 @@ window.DJPlayer = {
       onSettingsChanged();
     });
 
-    // Тик: полосы времени, автопоказ ползунков громкости.
+    // Тик: полосы времени, VU-метры, часы, страховка автоподхвата.
+    buildVuMeters();
     setInterval(tick, 500);
     bindSeek();
     bindAudioEvents();
@@ -685,6 +719,7 @@ function togglePlay() {
     ensureCtx();
     playDeck(active);
     isPlaying = true;
+    if (!partyStart) partyStart = Date.now(); // часы вечеринки стартуют
     updatePlayButton();
     els.status.textContent = 'Играет: ' + (deck.track.title || '');
     els.status.classList.add('live');
@@ -1132,14 +1167,31 @@ function updateDeckPanels() {
 
 // ---------- Полосы времени и перемотка ----------
 
-// Тик-страховка: обновляет полосы и — главное — ловит момент, когда
-// активная дека отыграла, а автоподхват по событию ended не сработал
-// (такое бывает после сведения из-за манипуляций с playbackRate).
+// Тик-страховка: обновляет полосы, VU-метры, индикаторы A↔B, часы —
+// и ловит момент, когда активная дека отыграла, а автоподхват по событию
+// ended не сработал (такое бывает после сведения из-за playbackRate).
 function tick() {
+  // Полосы времени.
   for (const id of ['A', 'B']) {
     const deck = decks[id];
     if (!deck.track) continue;
     updateDeckBar(id, deck.audio.currentTime || 0, deck.audio.duration || 0);
+    updateVu(id);
+  }
+
+  // Индикатор активной деки в микшере (A ↔ B).
+  if (els.crossA && els.crossB) {
+    els.crossA.classList.toggle('a-on', active === 'A' && isPlaying);
+    els.crossB.classList.toggle('b-on', active === 'B' && isPlaying);
+  }
+
+  // Часы вечеринки.
+  if (els.partyClock) {
+    if (isPlaying && partyStart) {
+      els.partyClock.textContent = 'Время вечеринки: ' + fmtParty((Date.now() - partyStart) / 1000);
+    } else if (!isPlaying && !partyStart) {
+      els.partyClock.textContent = '00:00';
+    }
   }
 
   // Страховка вечера: активная дека отыграла, мы не в сведении/раскачке,
@@ -1166,6 +1218,28 @@ function tick() {
       els.status.classList.remove('live');
       onSettingsChanged();
     }
+  }
+}
+
+// VU-метр: зажигаем полоски по позиции трека и громкости (визуальная
+// оценка активности — точный пик-детектор дал бы мигание, здесь пульс).
+function updateVu(deckId) {
+  const deck = decks[deckId];
+  const vu = deck.vuEl;
+  if (!vu || vu.children.length === 0) return;
+  const audio = deck.audio;
+  let level = 0;
+  if (deck.track && !audio.paused && audio.duration > 0) {
+    // Базовый уровень = громкость деки; пульс от позиции трека (условный ритм).
+    const vol = audio.volume;
+    const beatPhase = (audio.currentTime * 2) % 1; // 2 Гц пульс
+    level = vol * (0.7 + 0.3 * Math.sin(beatPhase * Math.PI));
+  }
+  const lit = Math.round(level * VU_BARS);
+  for (let i = 0; i < VU_BARS; i++) {
+    const bar = vu.children[i];
+    bar.classList.toggle('on', i < lit && !bar.classList.contains('hot'));
+    bar.classList.toggle('hot', i < lit && bar.classList.contains('hot'));
   }
 }
 
