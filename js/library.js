@@ -42,19 +42,15 @@ window.DJLibrary = {
     }
   },
 
-  // Массовый автоприпев: у треков без chorusStart заранее считаем самый
-  // энергичный фрагмент, чтобы первое же сведение врубало припев.
+  // Массовый анализ всех треков (BPM + припев + волна) по одному.
+  // Ручной chorusStart важнее — такие треки не анализируем для припева,
+  // но BPM всё равно пригодится, поэтому анализ запускаем для всех.
   _warmupChorus() {
-    // Небольшая задержка: даём странице загрузиться, трекам — появиться
-    // и от автоподхвата, и от хранилища.
     setTimeout(() => {
       const players = window.DJPlayer;
       if (!players || typeof players.warmupChorus !== 'function') return;
-      const withoutChorus = this.tracks.filter((t) => {
-        const c = Number(t.chorusStart);
-        return !(Number.isFinite(c) && c > 0);
-      });
-      players.warmupChorus(withoutChorus);
+      players.warmupChorus(this.tracks.slice());
+      this._render(); // перерисовать: появятся «анализ…» и BPM по мере готовности
     }, 3000);
   },
 

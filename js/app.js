@@ -28,6 +28,18 @@ function persist() {
 
 window.DJPlayer.init(settings, persist);
 
+// Прогресс анализа треков: обновляем мета-строку деки, если трек там стоит
+// (BPM и припев появляются по мере анализа).
+window.DJPlayer.setAnalysisProgressHandler((track, p) => {
+  for (const id of ['A', 'B']) {
+    if (window.DJPlayer.isTrackOnDeck(track) === id) {
+      window.DJPlayer.updateDeckMeta(id, track);
+      window.DJPlayer.drawWave(id, track); // волна появляется после анализа
+    }
+  }
+  if (p >= 1) window.DJPlayer.waveStatus('Проанализировано: ' + track.title);
+});
+
 // Очередь восстанавливаем после того, как библиотека подтянет загруженные
 // треки: иначе blob-ссылки для них ещё не созданы. restoreQueueResolving
 // сам дождётся готовности (событие dj-library-ready).

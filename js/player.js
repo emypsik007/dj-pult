@@ -39,6 +39,7 @@ const decks = {
     barEl: document.getElementById('deck-a-bar'),
     timeEl: document.getElementById('deck-a-time'),
     vuEl: document.getElementById('deck-a-vu'),
+    waveEl: document.getElementById('deck-a-wave'),
     track: null,
   },
   B: {
@@ -49,6 +50,7 @@ const decks = {
     barEl: document.getElementById('deck-b-bar'),
     timeEl: document.getElementById('deck-b-time'),
     vuEl: document.getElementById('deck-b-vu'),
+    waveEl: document.getElementById('deck-b-wave'),
     track: null,
   },
 };
@@ -91,8 +93,9 @@ let settings = {
   volumeA: 90,
   volumeB: 90,
   mixOverlay: 8,        // сколько секунд треки играют вместе
-  pumpA: 4,             // сколько секунд раскачивать деку A перед переходом
-  startB: '',           // секунда старта деки B; пусто — с припева (chorusStart)
+  pumpA: 4,             // сколько секунд длится build-up перед переходом
+  startB: '',           // секунда старта деки B; пусто — с припева
+  autoSync: true,       // подгонять темп и фразы B под A
 };
 
 let onSettingsChanged = () => {};
@@ -133,6 +136,15 @@ window.DJPlayer = {
     if (els.startB) {
       els.startB.addEventListener('input', () => {
         settings.startB = els.startB.value === '' ? '' : String(clampNumber(els.startB, 0, 3600, 0));
+        onSettingsChanged();
+      });
+    }
+    // Автосинхронизация BPM (в микшере).
+    const autoSync = document.getElementById('auto-sync');
+    if (autoSync) {
+      autoSync.checked = settings.autoSync;
+      autoSync.addEventListener('change', () => {
+        settings.autoSync = autoSync.checked;
         onSettingsChanged();
       });
     }
@@ -219,24 +231,41 @@ window.DJPlayer = {
     mixNow();
   },
 
-  // Массовый анализ припевов для треков без chorusStart (по одному).
+  // Массовый анализ треков (BPM + припев + волна) по одному, в фоне.
   warmupChorus(trackList) {
-    const queueList = (trackList || []).filter((t) => !t.uploaded || navigator.onLine !== false);
+    const list = trackList || [];
     let i = 0;
     const next = () => {
-      if (i >= queueList.length) return;
-      const t = queueList[i++];
-      const before = t.autoChorus;
-      detectChorus(t);
-      // detectChorus асинхронный: если результат сразу не появился (анализ
-      // запущен), подождём и двинемся к следующему.
-      if (t.autoChorus !== before) {
-        setTimeout(next, 200);
-      } else {
-        setTimeout(next, 4000);
-      }
+      if (i >= list.length) return;
+      const t = list[i++];
+      if (t.analysis || t._analyzing) { setTimeout(next, 50); return; }
+      warmupTrack(t);
+      // Анализ одного трека занимает секунды; между треками — пауза,
+      // чтобы не душить интерфейс и сеть.
+      setTimeout(next, 1500);
     };
     next();
+  },
+
+  // Подключение индикатора прогресса анализа (вызывает библиотека).
+  setAnalysisProgressHandler(fn) {
+    onAnalysisProgress = fn;
+  },
+
+  // Обновить мета-строку деки (после анализа).
+  updateDeckMeta(deckId, track) {
+    updateDeckMeta(deckId, track);
+  },
+
+  // Перерисовать волну деки.
+  drawWave(deckId, track) {
+    drawWave(deckId, track);
+  },
+
+  // Короткое сообщение в статус (прогресс анализа и пр.).
+  waveStatus(msg) {
+    els.status.textContent = msg;
+    setTimeout(() => { els.status.textContent = 'Готов к запуску'; }, 2500);
   },
 
   // Ставит выбранный трек на указанную деку (кнопки A/B в списке).
@@ -372,14 +401,96 @@ function loadDeck(deckId, track) {
     ? track.file
     : encodeURI('music/' + track.file);
   deck.trackEl.textContent = track.title;
-  deck.metaEl.textContent = [
-    track.artist,
-    track.genre,
-    track.bpm ? `${track.bpm} BPM` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  updateDeckMeta(deckId, track);
   updateDeckBar(deckId, 0, 0);
+  drawWave(deckId, track);
+}
+
+// Мета-строка деки: исполнитель · жанр · BPM · припев · готовность анализа.
+function updateDeckMeta(deckId, track) {
+  const deck = decks[deckId];
+  const parts = [track.artist, track.genre];
+  const bpm = effectiveBpm(track);
+  if (bpm) parts.push(bpm + ' BPM');
+  const chorus = Number(track.chorusStart) ||
+    (track.analysis && track.analysis.chorusStart) || 0;
+  if (chorus > 0) parts.push('припев ~' + fmt(chorus));
+  if (track._analyzing && !track.analysis) parts.push('анализ…');
+  deck.metaEl.textContent = parts.filter(Boolean).join(' · ');
+}
+
+// Отрисовка звуковой волны трека на канвасе деки: пики из анализа,
+// метка припева (лайм), позиция воспроизведения обновляется в tick.
+// Без анализа — рисуем «спокойную» заглушку.
+function drawWave(deckId, track) {
+  const canvas = decks[deckId].waveEl;
+  if (!canvas) return;
+  requestAnimationFrame(() => renderWave(deckId, track));
+}
+
+function renderWave(deckId, track) {
+  const canvas = decks[deckId].waveEl;
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 300;
+  const h = canvas.height;
+  canvas.width = w * dpr;
+  canvas.style.height = h + 'px';
+  const ctx2d = canvas.getContext('2d');
+  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx2d.clearRect(0, 0, w, h);
+
+  const color = deckId === 'A' ? 'rgba(34, 211, 238, 0.75)' : 'rgba(244, 114, 182, 0.75)';
+  const dim = 'rgba(139, 147, 167, 0.3)';
+  const mid = h / 2;
+
+  const an = track && track.analysis;
+  const peaks = an && an.peaks && an.peaks.length ? an.peaks : null;
+  const duration = an && an.duration ? an.duration : (track ? decks[deckId].audio.duration || 0 : 0);
+
+  // Волна: пики от центра.
+  ctx2d.fillStyle = peaks ? color : dim;
+  const n = peaks ? peaks.length : 120;
+  const barW = w / n;
+  for (let i = 0; i < n; i++) {
+    const p = peaks ? peaks[i] : 0.1 + 0.08 * Math.sin(i / 4);
+    const bh = Math.max(2, p * (h - 6));
+    ctx2d.fillRect(i * barW + 0.5, mid - bh / 2, Math.max(1, barW - 1), bh);
+  }
+
+  // Метка припева.
+  const chorus = Number(track && track.chorusStart) ||
+    (an && an.chorusStart) || 0;
+  if (chorus > 0 && duration > 0) {
+    const x = (chorus / duration) * w;
+    ctx2d.fillStyle = 'rgba(163, 230, 53, 0.95)';
+    ctx2d.fillRect(x - 1, 0, 2, h);
+  }
+}
+
+// Позиция воспроизведения на волне (вызывается из tick).
+function updateWavePosition(deckId) {
+  const deck = decks[deckId];
+  const canvas = deck.waveEl;
+  if (!canvas || !deck.track) return;
+  // Быстрая перерисовка только с маркером позиции (волна кэшируется в offscreen
+  // не требуется — рендер лёгкий, 120 прямоугольников).
+  renderWaveWithPos(deckId, deck.track);
+}
+
+function renderWaveWithPos(deckId, track) {
+  const canvas = decks[deckId].waveEl;
+  if (!canvas) return;
+  const audio = decks[deckId].audio;
+  const duration = audio.duration || (track.analysis && track.analysis.duration) || 0;
+  if (!duration) return;
+  renderWave(deckId, track);
+  const ctx2d = canvas.getContext('2d');
+  const w = canvas.clientWidth || 300;
+  const h = canvas.height;
+  const x = (audio.currentTime / duration) * w;
+  ctx2d.fillStyle = '#ffffff';
+  ctx2d.fillRect(x - 1, 0, 2, h);
 }
 
 // Трек закончился сам (без сведения): автоподхват из очереди — 1-й трек
@@ -526,6 +637,12 @@ function deckChain(deckId) {
   const delayMix = ctx.createGain();
   delayMix.gain.value = 0;
 
+  // Reverb: свёрточный, импульс генерируется (2 с затухающий шум).
+  const reverb = ctx.createConvolver();
+  reverb.buffer = makeReverbImpulse(ctx, 2.2);
+  const reverbMix = ctx.createGain();
+  reverbMix.gain.value = 0;
+
   src.connect(filter);
   filter.connect(hpf);
   hpf.connect(panner);
@@ -536,14 +653,35 @@ function deckChain(deckId) {
   feedback.connect(delay);
   delay.connect(delayMix);
   delayMix.connect(ctx.destination);
+  hpf.connect(reverb);
+  reverb.connect(reverbMix);
+  reverbMix.connect(ctx.destination);
 
   deck.filterNode = filter;
   deck.hpfNode = hpf;
   deck.pannerNode = panner;
   deck.delayNode = delay;
   deck.delayMixNode = delayMix;
+  deck.reverbMixNode = reverbMix;
   deck.dryNode = dry;
   return deck;
+}
+
+// Импульс реверберации: стерео-шум с экспоненциальным затуханием.
+let _reverbImpulse = null;
+function makeReverbImpulse(ctx, seconds) {
+  if (_reverbImpulse && _reverbImpulse.ctx === ctx) return _reverbImpulse.buffer;
+  const rate = ctx.sampleRate;
+  const len = Math.floor(rate * seconds);
+  const buf = ctx.createBuffer(2, len, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.5);
+    }
+  }
+  _reverbImpulse = { ctx, buffer: buf };
+  return buf;
 }
 
 // Bass swap: координированный переезд баса от уходящей деки к новой.
@@ -677,9 +815,21 @@ function echoTail(deckId) {
   deck.delayNode.delayTime.setTargetAtTime(beat / 1000, now, 0.05);
   const mix = deck.delayMixNode.gain;
   mix.cancelScheduledValues(now);
-  mix.setValueAtTime(0.7, now);
+  mix.setValueAtTime(0.55, now);
   mix.exponentialRampToValueAtTime(0.001, now + 1.8);
   mix.setValueAtTime(0, now + 1.9);
+}
+
+// Reverb-хвост: «пространство» после ухода трека (звук уходит в зал).
+function reverbTail(deckId) {
+  const deck = deckChain(deckId);
+  const ctx = ensureCtx();
+  const now = ctx.currentTime;
+  const mix = deck.reverbMixNode.gain;
+  mix.cancelScheduledValues(now);
+  mix.setValueAtTime(0.5, now);
+  mix.exponentialRampToValueAtTime(0.01, now + 2.2);
+  mix.setValueAtTime(0, now + 2.3);
 }
 
 function restoreDeckSound(deckId) {
@@ -688,12 +838,16 @@ function restoreDeckSound(deckId) {
   const now = ctx.currentTime;
   deck.filterNode.frequency.cancelScheduledValues(now);
   deck.filterNode.frequency.setValueAtTime(22050, now);
+  deck.filterNode.Q.cancelScheduledValues(now);
+  deck.filterNode.Q.setValueAtTime(1, now);
   deck.hpfNode.frequency.cancelScheduledValues(now);
   deck.hpfNode.frequency.setValueAtTime(20, now);
   deck.dryNode.gain.cancelScheduledValues(now);
   deck.dryNode.gain.setValueAtTime(1, now);
   deck.pannerNode.pan.cancelScheduledValues(now);
   deck.pannerNode.pan.setValueAtTime(0, now);
+  deck.reverbMixNode.gain.cancelScheduledValues(now);
+  deck.reverbMixNode.gain.setValueAtTime(0, now);
   decks[deckId].audio.playbackRate = 1;
 }
 
@@ -839,10 +993,8 @@ function prepareStandbyDeck() {
 }
 
 // ---------- Сведение по кнопке ----------
-
-// Секунда вступления входящей деки. Поле «Старт с» относится только к B.
-// Приоритет: «Старт с» → chorusStart → автоприпев (анализ) → начало.
-// Анализ никогда не блокирует переход: не готов — вступаем с середины.
+// Секунда вступления входящей деки: «Старт с» (только B) → chorusStart →
+// автоприпев из анализа → выравнивание по фразе → треть трека.
 function entryFor(deckId) {
   if (deckId === 'B') {
     const manual = settings.startB;
@@ -857,123 +1009,67 @@ function entryFor(deckId) {
   const chorus = Number(track.chorusStart);
   if (Number.isFinite(chorus) && chorus > 0) return chorus;
 
-  if (Number.isFinite(track.autoChorus) && track.autoChorus > 0) {
-    return track.autoChorus;
+  // Автоприпев из анализа (DJAnalysis, кэш localStorage).
+  const an = track.analysis;
+  if (an && Number.isFinite(an.chorusStart) && an.chorusStart > 0) {
+    return alignToBeat(an.chorusStart, track);
   }
 
-  // Анализ на будущее (результат пригодится к следующему сведению).
-  detectChorus(track);
+  // Запускаем анализ на будущее (не блокирует переход).
+  warmupTrack(track);
 
-  // Пока анализа нет: вступаем с примерной середины — там обычно разгар,
-  // это звучит лучше, чем старт с начала.
+  // Пока анализа нет: треть трека, выровненная по началу такта.
   const duration = decks[deckId].audio.duration;
-  if (Number.isFinite(duration) && duration > 40) return Math.floor(duration / 3);
+  if (Number.isFinite(duration) && duration > 40) {
+    return alignToBeat(Math.floor(duration / 3), track);
+  }
   return null;
 }
 
-// Быстрая эвристика «середина трека»: если припев не найден, вступаем
-// не с начала, а с трети трека — типичное место второго куплета/разгона.
-// Используется, когда анализ ещё не готов.
-function fallbackEntry(track) {
-  return null; // с начала — предсказуемо; авто-поиск подтянется потом
+// Округление секунды к началу такта по BPM (согласование музыкальных фраз).
+function alignToBeat(sec, track) {
+  const bpm = effectiveBpm(track);
+  if (!bpm) return Math.round(sec);
+  const bar = (60 / bpm) * 4; // 4 доли в такте
+  return Math.round(sec / bar) * bar;
 }
 
-// Автоопределение припева — быстрое, через decodeAudioData: файл целиком
-// декодируется в память (секунды), и энергия меряется по всему треку сразу,
-// без проигрывания. Результат кэшируется в localStorage — на следующих
-// запусках подставляется мгновенно.
-const chorusCache = new Set();
-
-function chorusStorageKey() {
-  return 'dj-auto-chorus';
+// Эффективный BPM: ручной (манифест) → анализ → 0.
+function effectiveBpm(track) {
+  if (!track) return 0;
+  const m = Number(track.bpm);
+  if (Number.isFinite(m) && m > 0) return m;
+  const an = track.analysis;
+  if (an && Number.isFinite(an.bpm) && an.bpm > 0) return an.bpm;
+  return 0;
 }
 
-function loadChorusCache() {
-  try {
-    return JSON.parse(localStorage.getItem(chorusStorageKey()) || '{}');
-  } catch {
-    return {};
-  }
-}
-
-function saveChorusCache(cache) {
-  try { localStorage.setItem(chorusStorageKey(), JSON.stringify(cache)); } catch { /* не критично */ }
-}
-
-function detectChorus(track) {
-  if (chorusCache.has(track.file)) return;
-  chorusCache.add(track.file);
-  // Загруженные в браузере треки (blob-URL) анализируем напрямую из blob.
-  if (track.uploaded) {
-    detectChorusFromBlob(track);
-    return;
-  }
-
-  // 1. Мгновенно подставляем сохранённый результат прошлых запусков.
-  const cache = loadChorusCache();
-  if (cache[track.file] !== undefined) {
-    track.autoChorus = cache[track.file];
-    return;
-  }
-
-  // 2. Анализ в фоне: скачиваем файл, декодируем, меряем энергию окон.
-  fetch(encodeURI('music/' + track.file))
-    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))))
-    .then((buf) => ensureCtx().decodeAudioData(buf))
-    .then((audioBuf) => {
-      finishChorusAnalysis(track, audioBuf, cache);
-    })
-    .catch(() => { track.autoChorus = null; });
-}
-
-// Анализ для загруженных в браузере треков: читаем blob из IndexedDB.
-function detectChorusFromBlob(track) {
-  const cache = loadChorusCache();
-  const key = 'blob:' + track.title;
-  if (cache[key] !== undefined) {
-    track.autoChorus = cache[key];
-    return;
-  }
-  window.DJUploads.getBlobByTitle(track.title)
-    .then((blob) => (blob ? blob.arrayBuffer() : Promise.reject(new Error('нет файла'))))
-    .then((buf) => ensureCtx().decodeAudioData(buf))
-    .then((audioBuf) => {
-      finishChorusAnalysis(track, audioBuf, cache, key);
-    })
-    .catch(() => { track.autoChorus = null; });
-}
-
-// Общая часть анализа: энергию окон считаем по декодированному буферу.
-function finishChorusAnalysis(track, audioBuf, cache, cacheKey) {
-  const data = audioBuf.getChannelData(0);
-  const rate = audioBuf.sampleRate;
-  const windowSec = 4;
-  const winLen = rate * windowSec;
-  const windows = Math.floor(data.length / winLen);
-  if (windows < 3) { track.autoChorus = null; return; }
-
-  // Энергия каждого окна: среднеквадратичная громкость.
-  const energy = new Float32Array(windows);
-  for (let w = 0; w < windows; w++) {
-    let sum = 0;
-    const start = w * winLen;
-    // Шагаем с шагом 32 сэмпла — точности достаточно, скорость высокая.
-    for (let i = start; i < start + winLen; i += 32) {
-      sum += data[i] * data[i];
+// Запуск фонового анализа трека (BPM + припев + волна) без блокировки.
+function warmupTrack(track) {
+  if (!track || track.analysis || track._analyzing || !window.DJAnalysis) return;
+  if (!track.uploaded && !track.file) return;
+  track._analyzing = true;
+  const src = track.uploaded ? track.file : encodeURI('music/' + track.file);
+  const id = track.uploaded ? 'blob:' + track.title : track.file;
+  window.DJAnalysis.analyze(src, id, (p) => {
+    if (onAnalysisProgress) onAnalysisProgress(track, p);
+  }).then((res) => {
+    track.analysis = res;
+    // Если у трека не задан ручной BPM — покажем найденный.
+    if (!Number(track.bpm) && res.bpm) {
+      track.bpm = res.bpm;
+      if (decks.A.track === track) loadDeck('A', track);
+      if (decks.B.track === track) loadDeck('B', track);
     }
-    energy[w] = Math.sqrt(sum / (winLen / 32));
-  }
-
-  // Припев: самое энергичное окно не раньше 15-й секунды.
-  let best = -1, bestIdx = Math.floor(15 / windowSec);
-  for (let i = bestIdx; i < windows; i++) {
-    if (energy[i] > best) { best = energy[i]; bestIdx = i; }
-  }
-  track.autoChorus = bestIdx * windowSec;
-  cache[cacheKey || track.file] = track.autoChorus;
-  saveChorusCache(cache);
-  console.log(`Автоприпев «${track.title}»: ~${fmt(track.autoChorus)}`);
+    console.log('Анализ «' + track.title + '»: BPM ' + res.bpm + ', припев ~' + fmt(res.chorusStart));
+    if (onAnalysisProgress) onAnalysisProgress(track, 1);
+  }).catch((e) => {
+    console.warn('Анализ не удался («' + track.title + '»):', e.message);
+  });
 }
+
+// Прогресс анализа (подключается библиотекой для индикатора).
+let onAnalysisProgress = null;
 
 // «Свести сейчас»: раскачка деки A (pumpA секунд), затем переход.
 // 1) Раскачка: бас по долям BPM + стерео-качели + гейт-ритм, в финале —
@@ -1036,57 +1132,106 @@ function startMix(from, to) {
   const toDeck = decks[to];
   const fromAudio = fromDeck.audio;
   const toAudio = toDeck.audio;
+  const toTrack = toDeck.track;
 
-  els.status.textContent = `Переход: «${toDeck.track.title}»`;
+  els.status.textContent = 'Переход: «' + (toTrack ? toTrack.title : '') + '»';
   fromDeck.panel.classList.add('deck--fading');
   toDeck.panel.classList.remove('deck--standby');
 
-  // Дека A уходит весь период наложения, в конце — обрыв с эхом.
-  const durationMs = Math.max(2, settings.mixOverlay) * 1000;
+  // Период наложения — согласован с музыкальными фразами (кратно такту).
+  let durationMs = Math.max(2, settings.mixOverlay) * 1000;
+  const bpmFrom = effectiveBpm(fromDeck.track);
+  if (bpmFrom) {
+    const barMs = (60 / bpmFrom) * 4 * 1000;
+    durationMs = Math.round(durationMs / barMs) * barMs;
+  }
 
-  // Координированный переезд баса: сначала верх B над басом A, затем обмен.
+  // ---- Синхронизация темпа: B подгоняется под A ----
+  const bpmFrom_ = effectiveBpm(fromDeck.track);
+  const bpmTo = effectiveBpm(toTrack);
+  if (settings.autoSync && bpmFrom_ > 0 && bpmTo > 0 && Math.abs(bpmFrom_ - bpmTo) / bpmFrom_ < 0.12) {
+    // Разница меньше 12% — питч-подгонка честна по звуку.
+    toAudio.playbackRate = bpmFrom_ / bpmTo;
+    console.log('BPM sync: ' + bpmTo + ' → ' + (bpmTo * toAudio.playbackRate).toFixed(1) + ' (rate ' + toAudio.playbackRate.toFixed(3) + ')');
+  }
+
+  // ---- Координированный bass swap + фильтр-вход B ----
   bassSwap(from, to, durationMs);
 
   const beginOverlay = () => {
-    // B готова: врубаем с припева/заданной секунды — МЯГКО: громкость
-    // нарастает 2 с (а не 1.2), низ B ещё закрыт (держит bassSwap).
-    const entry = entryFor(to);
-    if (entry) toAudio.currentTime = entry;
+    // Вступление B: с припева, выровненное по фразе.
+    let entry = entryFor(to);
+    if (entry && bpmFrom_) {
+      // Если включён автосинк и темпы разные, точка припева B масштабируется
+      // под новый темп (фразы B звучат в темпе A).
+      const bpmToReal = bpmTo > 0 ? bpmTo : bpmFrom_;
+      if (settings.autoSync && bpmFrom_ !== bpmToReal && bpmToReal > 0) {
+        entry = entry * (bpmToReal / bpmFrom_);
+      }
+    }
+    if (entry) toAudio.currentTime = Math.max(0, entry);
     toAudio.volume = 0;
     const playPromise = toAudio.play();
     if (playPromise && playPromise.catch) {
       playPromise.catch(() => els.status.textContent = 'Браузер не дал запустить деку B — нажмите Играть');
     }
-    softStart(to, 2000);
+    // Мягкий вход: 2.5 с нарастание, панорамный заход, верх без низа
+    // (низ держит A, потом бас переезжает — уже в bassSwap).
+    softStart(to, 2500);
     pumpEntryB(to);
 
-    // Только теперь запускаем наложение: A уходит вместе со вступлением B.
+    // ---- Наложение: A уходит, в конце echo+reverb, backspin по ситуации ----
     const fromStart = fromAudio.volume;
     const startedAt = performance.now();
 
-    // Финал наложения: эхо + бэспин (откат скорости) — единая анимация.
-    const spinMs = 750;
-    const spinAt = Math.max(0, durationMs - spinMs);
+    // Хвост: echo+reverb последних 1.5 с наложения (если хватает длительности).
+    const tailMs = Math.min(1500, durationMs / 3);
+    const tailAt = Math.max(0, durationMs - tailMs);
+    let tailStarted = false;
+    // Backspin (короткий откат скорости) — только если у A ещё есть запас
+    // звука больше 2 с после конца наложения (иначе просто затихание+эхо).
+    const remainingAfter = (fromAudio.duration || 0) - fromAudio.currentTime - durationMs / 1000;
+    const doBackspin = remainingAfter > 2;
+    const spinMs = doBackspin ? 700 : 0;
+    const spinAt = Math.max(0, durationMs - (spinMs || tailMs));
     let spinStarted = false;
 
     const step = () => {
       const now = performance.now();
       const t = Math.min(1, (now - startedAt) / durationMs);
-      const eased = Math.pow(t, 1.8);
+      // Плавное экспоненциальное затухание A (музыкальное, не резкое).
+      const eased = Math.pow(t, 1.6);
       fromAudio.volume = fromStart * (1 - eased);
+
+      if (!tailStarted && now - startedAt >= tailAt) {
+        tailStarted = true;
+        echoTail(from);          // затухающее эхо в такт
+        reverbTail(from);        // «пространство»
+      }
 
       if (!spinStarted && now - startedAt >= spinAt) {
         spinStarted = true;
-        echoTail(from);
+        if (doBackspin) {
+          const s0 = performance.now();
+          const spin = () => {
+            const st = Math.min(1, (performance.now() - s0) / spinMs);
+            fromAudio.playbackRate = Math.max(0.2, 1 - st * 0.8);
+            fromAudio.volume = fromStart * 0.3 * (1 - st);
+            if (st < 1) mixRafId = requestAnimationFrame(spin);
+            else finishMix(from, to);
+          };
+          mixRafId = requestAnimationFrame(spin);
+          return;
+        }
+        // Без backspin: короткое досветое затухание.
         const s0 = performance.now();
-        const spin = () => {
-          const st = Math.min(1, (performance.now() - s0) / spinMs);
-          fromAudio.playbackRate = 1 - st * 0.95;
-          fromAudio.volume = fromStart * 0.35 * (1 - st);
-          if (st < 1) mixRafId = requestAnimationFrame(spin);
+        const fade = () => {
+          const st = Math.min(1, (performance.now() - s0) / (tailMs || 300));
+          fromAudio.volume = fromStart * 0.3 * (1 - st);
+          if (st < 1) mixRafId = requestAnimationFrame(fade);
           else finishMix(from, to);
         };
-        mixRafId = requestAnimationFrame(spin);
+        mixRafId = requestAnimationFrame(fade);
         return;
       }
 
@@ -1099,7 +1244,7 @@ function startMix(from, to) {
     mixRafId = requestAnimationFrame(step);
   };
 
-  // Если файл деки B ещё грузится — ждём готовности (максимум 3 с).
+  // Ждём готовности файла B (максимум 3 с) — иначе старт с начала.
   if (toAudio.readyState >= 3) {
     beginOverlay();
   } else {
@@ -1109,8 +1254,6 @@ function startMix(from, to) {
     setTimeout(go, 3000);
   }
 }
-
-// Вступление B: панорамный разлёт (звук слетается в центр) без фильтровых
 // искажений — трек звучит сразу чисто и громко.
 function pumpEntryB(deckId) {
   const deck = deckChain(deckId);
@@ -1195,12 +1338,19 @@ function updateDeckPanels() {
 // и ловит момент, когда активная дека отыграла, а автоподхват по событию
 // ended не сработал (такое бывает после сведения из-за playbackRate).
 function tick() {
-  // Полосы времени.
+  // Полосы времени и волны.
   for (const id of ['A', 'B']) {
     const deck = decks[id];
     if (!deck.track) continue;
     updateDeckBar(id, deck.audio.currentTime || 0, deck.audio.duration || 0);
     updateVu(id);
+    updateWavePosition(id);
+  }
+
+  // Готовность деки B к сведению (для индикатора в микшере).
+  if (els.crossB) {
+    const bReady = decks.B.track && decks.B.audio.readyState >= 3;
+    els.crossB.title = bReady ? 'Дека B готова' : 'Дека B загружается…';
   }
 
   // Индикатор активной деки в микшере (A ↔ B).
