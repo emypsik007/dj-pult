@@ -727,18 +727,42 @@ function togglePlay() {
   onSettingsChanged();
 }
 
-// Запуск деки с обработкой отказа браузера (автоплей-политика) и
-// автоматическим переходом трека, когда он закончился сам.
+// Запуск деки с гарантией: play() сразу после смены src может не начаться
+// (файл ещё грузится, canplay мог уже пройти до подписки) — и трек молчит
+// вечно. Поэтому: повторные попытки play с проверкой, до 12 раз (6 сек).
+// Как только файл загрузился — попытка succeeds и трек играет.
 function playDeck(deckId) {
   const deck = decks[deckId];
-  const p = deck.audio.play();
-  if (p && p.catch) {
-    p.catch(() => {
-      els.status.textContent = 'Браузер заблокировал звук — нажмите Играть ещё раз';
-      isPlaying = false;
-      updatePlayButton();
-    });
-  }
+  const audio = deck.audio;
+
+  let attempts = 0;
+  const tryPlay = () => {
+    if (attempts === 0) {
+      els.status.textContent = 'Загрузка: ' + (deck.track ? deck.track.title : '') + '…';
+    }
+    attempts++;
+    // load() перезапускает загрузку файла, если она застопорилась.
+    if (audio.readyState === 0) audio.load();
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => { /* не готов — повторим через 500 мс */ });
+
+    setTimeout(() => {
+      if (!isPlaying || mixing) return;   // пауза/сведение — хватит
+      if (!deck.track) return;            // деку разгрузили
+      if (!audio.paused) {                // играет — цель достигнута
+        els.status.textContent = 'Играет: ' + (deck.track.title || '');
+        return;
+      }
+      if (attempts < 12) tryPlay();
+      else {
+        els.status.textContent = 'Не удалось воспроизвести: ' + (deck.track.title || '');
+        isPlaying = false;
+        updatePlayButton();
+      }
+    }, 500);
+  };
+
+  tryPlay();
 }
 
 function updatePlayButton() {
