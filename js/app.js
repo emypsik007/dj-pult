@@ -52,6 +52,7 @@ window.DJLibrary.init(window.DJ_MANIFEST, (track) => window.DJPlayer.addToQueue(
 window.DJLibrary.bindLibraryControls();
 
 document.getElementById('btn-clear-queue').addEventListener('click', () => window.DJPlayer.clearQueue());
+document.getElementById('btn-stop').addEventListener('click', () => window.DJPlayer.stopAll());
 document.getElementById('btn-fullscreen').addEventListener('click', toggleFullscreen);
 
 // Горячие клавиши: за пультом руки заняты.
@@ -60,6 +61,8 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
     window.DJPlayer.togglePlay();
+  } else if (e.code === 'KeyS') {
+    window.DJPlayer.stopAll();
   } else if (e.code === 'KeyN') {
     window.DJPlayer.skipToNext();
   } else if (e.code === 'KeyF') {

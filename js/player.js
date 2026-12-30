@@ -223,6 +223,11 @@ window.DJPlayer = {
     togglePlay();
   },
 
+  // Полный стоп: обе деки в начало, отмена раскачки/наложения, сброс часов.
+  stopAll() {
+    stopAll();
+  },
+
   skipToNext() {
     skipToNext();
   },
@@ -537,6 +542,14 @@ function loadOnDeck(deckId, track) {
   const deck = decks[deckId];
   const isActive = deckId === active;
   const wasEmpty = !deck.track;
+
+  // Ручная расстановка определяет, какая дека «главная»: нажали «На деку A»
+  // при игре на B — следующий «Играть» продолжит с A. Раньше active
+  // оставался на прошлой деке и игрок слышал не ту («играет B вместо A»).
+  if (!isPlaying && !mixing) {
+    active = deckId;
+  }
+
   loadDeck(deckId, track);
 
   if (isActive && isPlaying && !wasEmpty) {
@@ -917,6 +930,27 @@ function playDeck(deckId) {
   };
 
   tryPlay();
+}
+
+// Полный стоп: раскачка/наложение отменяются, обе деки в начало,
+// состояние сбрасывается. Очередь и треки на деках остаются — «Играть»
+// продолжит с того же места вечера.
+function stopAll() {
+  if (mixing) cancelMix();
+  while (mixTimers.length) clearTimeout(mixTimers.pop());
+  pumping = false;
+  els.mixNow.disabled = false;
+  for (const id of ['A', 'B']) {
+    const deck = decks[id];
+    deck.audio.pause();
+    deck.audio.currentTime = 0;
+  }
+  isPlaying = false;
+  updatePlayButton();
+  els.status.textContent = 'Стоп';
+  els.status.classList.remove('live');
+  updateDeckPanels();
+  onSettingsChanged();
 }
 
 function updatePlayButton() {

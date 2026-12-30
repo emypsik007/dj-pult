@@ -5,7 +5,7 @@
 
 (function () {
 
-const CACHE_KEY = 'dj-analysis-v1';
+const CACHE_KEY = 'dj-analysis-v2'; // v2: зона припева 20–75% (v1 выбирал аутро)
 const windowSec = 1;          // окно анализа энергии: 1 секунда
 const phraseBars = 8;         // музыкальная фраза: 8 тактов
 
@@ -155,15 +155,17 @@ function detectBpm(energy, secPerSample) {
 }
 
 // Припев: делим трек на фразы (8 тактов), для каждой фразы считаем
-// «отпечаток» (средняя энергия + динамика), ищем повторяющиеся фразы.
-// Припев = самая частая энергичная фраза после 15-й секунды.
+// «отпечаток» (средняя энергия + пик), ищем повторяющиеся фразы.
+// ЗОНА ПОИСКА: от 20% до 75% длительности — припев живёт в середине трека.
+// Финальные аккорды, аутро и fade-out не могут быть припевом: раньше
+// анализ иногда «выбирал» громкий хвост почти в самом конце песни.
 function detectChorus(energy, duration, bpm) {
   const secPerBar = bpm > 0 ? (60 / bpm) * 4 : 2;    // 4 доли в такте
   const phraseSec = secPerBar * phraseBars;           // ~16–20 с
   const phraseCount = Math.floor(duration / phraseSec);
   if (phraseCount < 2) return 0;
 
-  // Отпечаток фразы: средняя энергия и её разброс.
+  // Отпечаток фразы: средняя энергия и её пик.
   const prints = [];
   for (let p = 0; p < phraseCount; p++) {
     const from = Math.floor(p * phraseSec);
@@ -182,7 +184,7 @@ function detectChorus(energy, duration, bpm) {
     return dAvg < 0.18 && dPeak < 0.22;
   };
 
-  // Для каждой фразы считаем, сколько других на неё похоже (вес повторяемости).
+  // Вес повторяемости каждой фразы.
   const weights = prints.map((_, i) => {
     let w = 0;
     for (let j = 0; j < prints.length; j++) {
@@ -191,15 +193,32 @@ function detectChorus(energy, duration, bpm) {
     return w;
   });
 
-  // Припев: энергичная фраза с максимальной повторяемостью, старт не раньше 15 с.
-  const minIdx = Math.max(1, Math.floor(15 / phraseSec));
+  // Границы зоны поиска: от 20% до 75% длительности. Последняя фраза,
+  // чей конец заходит дальше 85% трека, исключается (аутро/финал).
+  const minSec = Math.max(15, duration * 0.2);
+  const maxSec = duration * 0.75;
+  const minIdx = Math.max(1, Math.floor(minSec / phraseSec));
+  const maxIdx = Math.min(phraseCount - 1, Math.ceil(maxSec / phraseSec) - 1);
+  if (maxIdx < minIdx) {
+    // Трек короткий: ищем между 15-й секундой и серединой.
+    const mid = Math.floor(phraseCount / 2);
+    if (mid < minIdx) return 0;
+    return Math.round(phraseIdxBest(minIdx, mid, prints, weights) * phraseSec);
+  }
+
+  const best = phraseIdxBest(minIdx, maxIdx, prints, weights);
+  if (best < 0) return 0;
+  return Math.round(best * phraseSec);
+}
+
+// Лучший индекс фразы в диапазоне [from..to] по весу повторяемости и энергии.
+function phraseIdxBest(from, to, prints, weights) {
   let best = -1, bestScore = -1;
-  for (let p = minIdx; p < phraseCount; p++) {
+  for (let p = from; p <= to; p++) {
     const score = weights[p] * 2 + prints[p].avg; // повторяемость важнее энергии
     if (score > bestScore) { bestScore = score; best = p; }
   }
-  if (best < 0) return 0;
-  return Math.round(best * phraseSec);
+  return best;
 }
 
 // Пики волны: max амплитуда в каждом из `count` столбиков.
